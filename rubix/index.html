@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Space Rubik's Cube</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: sans-serif; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; color: white;
+            pointer-events: none; text-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        .controls {
+            position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%); display: flex; gap: 10px;
+        }
+        button {
+            padding: 10px 20px; cursor: pointer; background: rgba(255,255,255,0.2);
+            border: 1px solid white; color: white; backdrop-filter: blur(5px);
+            transition: 0.3s;
+        }
+        button:hover { background: rgba(255,255,255,0.4); }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>Cosmic Cube</h1>
+        <p>Drag to rotate view | Click a face to rotate layer</p>
+        <div id="status">Status: Ready</div>
+    </div>
+
+    <div class="controls">
+        <button onclick="scrambleCube()">Scramble</button>
+        <button onclick="resetCube()">Reset</button>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { gsap } from 'https://cdn.skypack.dev/gsap';
+
+        // --- Setup Scene ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        camera.position.set(5, 5, 5);
+
+        // --- Lights & Space Background ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+        const pointLight = new THREE.PointLight(0xffffff, 1);
+        pointLight.position.set(10, 10, 10);
+        scene.add(pointLight);
+
+        // Stars
+        const starGeo = new THREE.BufferGeometry();
+        const starCoords = [];
+        for(let i=0; i<2000; i++) {
+            starCoords.push((Math.random()-0.5)*100, (Math.random()-0.5)*100, (Math.random()-0.5)*100);
+        }
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starCoords, 3));
+        const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.1 });
+        scene.add(new THREE.Points(starGeo, starMat));
+
+        // --- Cube Logic ---
+        const cubies = [];
+        const cubeGroup = new THREE.Group();
+        scene.add(cubeGroup);
+
+        const colors = [
+            0xffffff, // Right (White)
+            0xffff00, // Left (Yellow)
+            0xff0000, // Top (Red)
+            0xffa500, // Bottom (Orange)
+            0x0000ff, // Front (Blue)
+            0x00ff00  // Back (Green)
+        ];
+
+        function createCube() {
+            const geom = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+            for (let x = -1; x <= 1; x++) {
+                for (let y = -1; y <= 1; y++) {
+                    for (let z = -1; z <= 1; z++) {
+                        const materials = colors.map(c => new THREE.MeshLambertMaterial({ color: c }));
+                        const cubie = new THREE.Mesh(geom, materials);
+                        cubie.position.set(x, y, z);
+                        cubie.userData = { initialPos: new THREE.Vector3(x, y, z) };
+                        cubeGroup.add(cubie);
+                        cubies.push(cubie);
+                    }
+                }
+            }
+        }
+        createCube();
+
+        // --- Interaction ---
+        let isAnimating = false;
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        window.addEventListener('click', (e) => {
+            if (isAnimating) return;
+            
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            const intersects = raycaster.intersectObjects(cubies);
+            if (intersects.length > 0) {
+                const picked = intersects[0].object;
+                const normal = intersects[0].face.normal.clone(); // Which face was clicked
+                normal.applyQuaternion(picked.quaternion);
+
+                // Simple logic: Rotate based on the axis of the face clicked
+                const axis = Math.abs(normal.x) > 0.5 ? 'x' : (Math.abs(normal.y) > 0.5 ? 'y' : 'z');
+                rotateLayer(axis, Math.round(picked.position[axis]), Math.PI / 2);
+            }
+        });
+
+        function rotateLayer(axis, layerValue, angle) {
+            isAnimating = true;
+            const tempGroup = new THREE.Group();
+            scene.add(tempGroup);
+
+            const movingCubies = cubies.filter(c => Math.round(c.position[axis]) === layerValue);
+            movingCubies.forEach(c => tempGroup.add(c));
+
+            gsap.to(tempGroup.rotation, {
+                [axis]: angle,
+                duration: 0.4,
+                ease: "power2.inOut",
+                onComplete: () => {
+                    movingCubies.forEach(c => {
+                        c.applyMatrix4(tempGroup.matrixWorld);
+                        c.position.set(Math.round(c.position.x), Math.round(c.position.y), Math.round(c.position.z));
+                        cubeGroup.add(c);
+                    });
+                    scene.remove(tempGroup);
+                    isAnimating = false;
+                    checkCompletion();
+                }
+            });
+        }
+
+        function checkCompletion() {
+            const solved = cubies.every(c => {
+                const pos = c.position;
+                const init = c.userData.initialPos;
+                return pos.distanceTo(init) < 0.1 && c.quaternion.angleTo(new THREE.Quaternion()) < 0.1;
+            });
+            if (solved) document.getElementById('status').innerText = "Status: SOLVED! ✨";
+        }
+
+        // --- Global Functions ---
+        window.scrambleCube = () => {
+            if (isAnimating) return;
+            const axes = ['x', 'y', 'z'];
+            let count = 0;
+            const interval = setInterval(() => {
+                rotateLayer(axes[Math.floor(Math.random()*3)], Math.floor(Math.random()*3)-1, Math.PI/2);
+                count++;
+                if (count > 10) clearInterval(interval);
+            }, 500);
+        };
+
+        window.resetCube = () => location.reload();
+
+        // --- Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
